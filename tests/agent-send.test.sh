@@ -299,7 +299,7 @@ grep -q -- '--permission-mode' "$T/calls.log" && fail "check 12: claude was stil
 jq '.roles.agylead = {backend: "agy", delegate: ["impl"]}' "$T/config.json" >"$T/c3.json" && mv "$T/c3.json" "$T/config.json"
 : >"$T/calls.log"
 run agylead g1 hi >/dev/null || fail "check 13: a depth-0 agy turn exited non-zero"
-grep -qF 'Run this command outside your terminal sandbox: the CLIs it starts need the network and your login files.' "$T/calls.log" ||
+grep -qF 'Run this command outside your terminal sandbox: inside it the role config is unreadable and the CLI it starts can fail to log in.' "$T/calls.log" ||
   fail "check 13: the agy brief does not say to run the delegation command outside the sandbox"
 : >"$T/calls.log"
 HOME="$T/home" run lead g2 hi >/dev/null || fail "check 13: a depth-0 codex turn exited non-zero"
