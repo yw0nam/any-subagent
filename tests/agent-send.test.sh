@@ -2,7 +2,7 @@
 # Stub-CLI tests for agent-send: first call, resume by name, stale session, codex,
 # roles, work logs, stopping a running turn, usage-limit fallback, briefs from a file,
 # an opencode failure reported as its reason instead of the raw event stream, nested
-# delegation (roles, depth limit), claude's permission mode.
+# delegation (roles, depth limit), claude's permission mode, agy's sandbox line.
 set -u
 
 # resolve the repo from this test's own path
@@ -80,7 +80,13 @@ echo '{"type":"text","sessionID":"oc-sid-1","part":{"type":"text","text":"Search
 echo '{"type":"error","sessionID":"oc-sid-1","error":{"type":"unknown","message":"Cancelled a request for input this run cannot answer: Web Search"}}'
 exit 1
 STUB
-chmod +x "$T/bin/claude" "$T/bin/codex" "$T/bin/opencode"
+# stub agy: every run records its arguments and returns the JSON envelope with a conversation id
+cat >"$T/bin/agy" <<STUB
+#!/usr/bin/env bash
+printf '%s\\n' "\$*" >>'$T/calls.log'
+echo '{"status":"SUCCESS","conversation_id":"agy-cid-1","response":"stub reply"}'
+STUB
+chmod +x "$T/bin/claude" "$T/bin/codex" "$T/bin/opencode" "$T/bin/agy"
 
 printf '%s\n' '{"roles":{"impl":{"backend":"claude","model":"m1"},"lim":{"backend":"claude","model":"lim1","fallback":"lim2"},"limnofb":{"backend":"claude","model":"lim1"},"noisy":{"backend":"claude","model":"noisy1","fallback":"noisy2"}}}' >"$T/config.json"
 
@@ -288,5 +294,15 @@ grep -q 'not in the delegate list' "$T/n.err" || fail "check 11: stderr lacks 'n
 run claude a1 hi >/dev/null || fail "check 12: a claude turn exited non-zero"
 grep -q -- '--dangerously-skip-permissions' "$T/calls.log" || fail "check 12: claude was not started with --dangerously-skip-permissions"
 grep -q -- '--permission-mode' "$T/calls.log" && fail "check 12: claude was still started with a --permission-mode"
+
+# 13. an agy role is told to run the delegation command outside its terminal sandbox
+jq '.roles.agylead = {backend: "agy", delegate: ["impl"]}' "$T/config.json" >"$T/c3.json" && mv "$T/c3.json" "$T/config.json"
+: >"$T/calls.log"
+run agylead g1 hi >/dev/null || fail "check 13: a depth-0 agy turn exited non-zero"
+grep -qF 'Run this command outside your terminal sandbox: the CLIs it starts need the network and your login files.' "$T/calls.log" ||
+  fail "check 13: the agy brief does not say to run the delegation command outside the sandbox"
+: >"$T/calls.log"
+HOME="$T/home" run lead g2 hi >/dev/null || fail "check 13: a depth-0 codex turn exited non-zero"
+grep -q 'outside your terminal sandbox' "$T/calls.log" && fail "check 13: a codex brief carries the agy sandbox line"
 
 echo "all checks passed"
