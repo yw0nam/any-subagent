@@ -110,7 +110,7 @@ list exits 1 before any turn. The sub-agent's sessions log to the same
 `parent`. It is a guardrail, not a sandbox: a claude, pi or opencode agent can get
 around it. You still verify the final result.
 
-An agy role's delegation section also tells it to run the command outside its terminal sandbox, which hides `~/.config` and the network from the CLIs `agent-send` starts.
+An agy role's delegation section also tells it to run the command outside its terminal sandbox, which makes the role config in `~/.config` unreadable and can leave the CLI `agent-send` starts without its login.
 
 ## Common Mistakes
 
