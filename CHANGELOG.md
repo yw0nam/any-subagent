@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.6.1 — 2026-12-04
+
+- An agy role's `--- delegation ---` section tells the agent to run its `agent-send`
+  call outside the terminal sandbox. Inside it the role config is unreadable, so
+  the first nested call failed and the agent had to retry.
+
 ## 2.6.0 — 2026-11-18
 
 - claude roles run with `--dangerously-skip-permissions` instead of
