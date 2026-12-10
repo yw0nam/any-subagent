@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.7.0 — 2026-12-10
+
+- A turn has a time limit. The top-level config key `turn_timeout_s` holds it in
+  seconds and defaults to 5400.
+- agent-send stops a turn that runs past the limit the way `--stop` does. It
+  records the turn with exit 124 and exits 124.
+- A timed-out turn is not retried on the role's fallback model.
+- A `turn_timeout_s` that is not a whole number above zero exits 2 before any turn.
+
 ## 2.6.1 — 2026-12-04
 
 - An agy role's `--- delegation ---` section tells the agent to run its `agent-send`

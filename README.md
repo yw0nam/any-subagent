@@ -77,7 +77,7 @@ are free-form names you define once, per user.
 | `<repo>/.any-subagent/<session>/` | Per-session work log: `turns.jsonl` (one line per message, written by agent-send: spec, report, role, backend, model, depth, parent, exit code, duration), `notes.md` (the agent's reasoning) and `inbox.md`; read it back with `agent-send --log <session>` |
 | `bin/agent-send` | ~600-line bash wrapper; Claude Code puts it on the Bash tool's PATH automatically, elsewhere `install.sh` links it |
 | `install.sh` | Links `agent-send` onto PATH (and the skill into `~/.codex/skills` for a plain git clone) — needed by every harness except Claude Code |
-| `tests/agent-send.test.sh` | Runs `agent-send` against stub `claude`, `codex` and `opencode` CLIs: session create, resume by name, loud failure on an expired session, roles, per-session work logs, `--stop`/`--status`, usage-limit fallback, briefs from a file, a failed opencode run reported as its error, nested delegation (roles, depth limit). CI runs it with shellcheck on Linux, and on macOS `/bin/bash` 3.2 |
+| `tests/agent-send.test.sh` | Runs `agent-send` against stub `claude`, `codex` and `opencode` CLIs: session create, resume by name, loud failure on an expired session, roles, per-session work logs, `--stop`/`--status`, usage-limit fallback, briefs from a file, a failed opencode run reported as its error, nested delegation (roles, depth limit), the turn time limit. CI runs it with shellcheck on Linux, and on macOS `/bin/bash` 3.2 |
 | `docs/demo.tape` | Renders `docs/demo.gif` with [VHS](https://github.com/charmbracelet/vhs) inside Claude Code, against your `impl` and `impl2` roles |
 | `.claude-plugin/marketplace.json` | This repo doubles as its own plugin marketplace; Codex reads the same manifest |
 
@@ -207,6 +207,13 @@ fields of JSON events — so a tool output that mentions a quota never triggers 
 ```json
 "impl": { "backend": "pi", "model": "zai/glm-5.3-flash", "fallback": "qwen-token-plan-individual/qwen3.8-flash" }
 ```
+
+A turn has a time limit: the top-level key `"turn_timeout_s"`, in seconds, 5400
+when absent. agent-send stops a turn that runs past it the way `--stop` does,
+records it with exit 124 and exits 124, so a backend that never exits still ends
+the call. The turn is not retried on the fallback. A message to the same session
+continues the work; the session keeps its context when the backend had saved a
+session id.
 
 Every role can write, because every role journals its work to
 `.any-subagent/<session>/notes.md` — codex runs with sandbox `workspace-write`
