@@ -323,10 +323,17 @@ jq -e '.exit == 124' <<<"$(tail -1 "$L/t1/turns.jsonl")" >/dev/null ||
   fail "check 14: the timed-out turn is not recorded with exit 124: $(tail -1 "$L/t1/turns.jsonl")"
 [[ -f $L/t1/pid ]] && fail "check 14: t1/pid outlived the timed-out turn"
 [[ $(wc -l <"$T/claude.calls") -eq 1 ]] || fail "check 14: the timed-out turn was retried on the fallback model"
+# a turn that ignores TERM is KILLed 10 s after the limit, not left to run
+SECONDS=0
+(trap "" TERM && run hang t3 HANG >/dev/null 2>&1)
+rc=$?
+[[ $rc -eq 124 ]] || fail "check 14: a TERM-ignoring turn past the limit exited $rc, expected 124"
+[[ $SECONDS -lt 20 ]] || fail "check 14: a TERM-ignoring turn ran ${SECONDS}s past a 1 s limit"
 jq '.turn_timeout_s = "soon"' "$T/config.json" >"$T/c4.json" && mv "$T/c4.json" "$T/config.json"
 err=$(run impl t2 hi 2>&1 >/dev/null)
 rc=$?
 [[ $rc -eq 2 ]] || fail "check 14: a turn_timeout_s that is no number exited $rc, expected 2"
 grep -q 'turn_timeout_s' <<<"$err" || fail "check 14: stderr does not name the bad key: $err"
+[[ -d $L/t2 ]] && fail "check 14: a bad turn_timeout_s still started a turn"
 
 echo "all checks passed"
