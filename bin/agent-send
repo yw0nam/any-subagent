@@ -587,6 +587,15 @@ turn_agy() {
   printf '%s\n' "$text"
 }
 
+read_turn_timeout() { # sets turn_timeout: the seconds a turn may run before agent-send stops it
+  # 5400: the longest of 219 timed implementation turns ran 50 minutes
+  turn_timeout=$(jq -r '.turn_timeout_s // 5400' "$CONFIG" 2>/dev/null) || turn_timeout=5400
+  [[ $turn_timeout =~ ^[1-9][0-9]*$ ]] || {
+    echo "agent-send: turn_timeout_s ('$turn_timeout') in $CONFIG must be a whole number of seconds above zero" >&2
+    exit 2
+  }
+}
+
 run_turn() { # one turn with the current $model: launch, wait, record; leaves its exit in rc
   SECONDS=0
   # a subshell, not $( ): bash 3.2 (macOS /bin/bash) misparses case inside
@@ -609,6 +618,16 @@ run_turn() { # one turn with the current $model: launch, wait, record; leaves it
   pid=$!
   set +m
   printf '%s\n' "$pid" >"$sdir/pid"
+  # poll the job table, not wait: a turn whose backend never exits is stopped at the
+  # limit, with the same group TERM --stop sends
+  timed_out=0
+  while [[ -n $(jobs -pr) ]]; do
+    if ((SECONDS >= turn_timeout && timed_out == 0)); then
+      timed_out=1
+      kill -TERM -- "-$pid" 2>/dev/null
+    fi
+    sleep 0.2
+  done
   wait "$pid"
   rc=$?
   # drain the group before recording: anything the turn left in it — a descendant
@@ -624,6 +643,8 @@ run_turn() { # one turn with the current $model: launch, wait, record; leaves it
   wait "$pid" 2>/dev/null
   rc2=$?
   [[ $rc2 -ne 127 ]] && rc=$rc2
+  # a turn that ended by itself in the same instant keeps its own status
+  [[ $timed_out -eq 1 && $rc -ne 0 ]] && rc=124 || timed_out=0
   # ponytail: written after the turn — only a SIGKILLed run leaves no line and a stray $reply
   turn=$(($(cat "$sdir/turns.jsonl" 2>/dev/null | wc -l) + 1))
   jq -nc --arg ts "$(date -Iseconds)" --argjson turn "$turn" --arg role "$role" \
@@ -637,6 +658,8 @@ run_turn() { # one turn with the current $model: launch, wait, record; leaves it
     echo "agent-send: could not record this turn in $sdir/turns.jsonl" >&2
   rm -f "$sdir/pid" # after the record: --stop reads this removal as confirmation
   cat "$errf" >&2 # the turn's stderr belongs to the caller, verbatim
+  [[ $timed_out -eq 0 ]] ||
+    echo "agent-send: the turn ran past turn_timeout_s (${turn_timeout}s) and was stopped. Send to session '$name' again to continue; it keeps its context when the backend had saved a session id." >&2
 }
 
 state_dir="/tmp/any-subagent/$(pwd -P | sha1sum | cut -c1-12)"
@@ -671,6 +694,8 @@ read_msg "$@"
 resolve_target
 
 nested_gate
+
+read_turn_timeout
 
 command -v "$backend" >/dev/null || {
   echo "agent-send: '$backend' is not installed" >&2
@@ -712,10 +737,10 @@ trap 'signalled=1; [[ -z $pid ]] || kill -TERM -- "-$pid" 2>/dev/null' TERM INT 
 export ANY_SUBAGENT_DEPTH=$((depth + 1)) ANY_SUBAGENT_DELEGATE=$delegate ANY_SUBAGENT_PARENT=$name
 run_turn
 # a usage limit is the one failure worth retrying (once, on another model); a
-# stopped (143) or signalled turn is never one. the event streams quote tool
+# stopped (143), signalled or timed-out turn is never one. the event streams quote tool
 # output, which says quota or 429 all the time, so only the error channels are
 # candidates: plain-text lines and the error fields of the JSON lines
-if [[ $rc -ne 0 && $rc -ne 143 && $signalled -eq 0 ]]; then
+if [[ $rc -ne 0 && $rc -ne 143 && $signalled -eq 0 && $timed_out -eq 0 ]]; then
   matched=$(
     {
       grep -hv '^[{[]' "$reply" "$errf"
