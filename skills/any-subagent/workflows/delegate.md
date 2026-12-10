@@ -76,7 +76,7 @@ file.
 | Change must take effect now | `agent-send --stop <name>`, then send the corrected spec to the SAME session — the id is on disk, so context up to the last completed turn survives |
 | Task moves to another implementer | `agent-send --stop <name>` the previous session and confirm `agent-send --status <name>` says `idle` before the new one starts |
 | Turn already finished | Just send a normal follow-up message |
-| `agent-send` exited 124 | The turn ran past `turn_timeout_s` and was stopped. Read the worktree and `--log`, find what never returned (a test runner waiting on a missing browser, a prompt), then send the corrected step to the SAME session |
+| `agent-send` exited 124 and stderr says `ran past turn_timeout_s` | The turn was stopped at its time limit. Read the worktree and `--log`, find what never returned (a test runner waiting on a missing browser, a prompt), then send the corrected step to the SAME session |
 
 Cooperative, not preemptive: a note arrives late if the agent is deep inside
 one long tool call, and not at all if the turn ended first. Worktrees make

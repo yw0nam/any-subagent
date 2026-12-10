@@ -306,8 +306,8 @@ agent-send -m gpt-5.5 codex quickfix "..."
   process that exits when the reply is complete — background it and a harness
   that watches processes (Claude Code) wakes you up; one that doesn't (Codex)
   just polls the log. No hooks, no marker files.
-- **A turn is one process group.** `--stop`, or TERM, INT or HUP sent to
-  agent-send (a harness timeout, Ctrl-C), takes the backend CLI and everything
+- **A turn is one process group.** `--stop`, the turn time limit, or TERM, INT or
+  HUP sent to agent-send (a harness timeout, Ctrl-C), takes the backend CLI and everything
   it spawned down with it, so nothing keeps editing — or billing — after the
   caller has moved on. Whatever a turn leaves running in its group, even after
   a successful turn, is drained and KILLed after 10 s. Two gaps remain: a

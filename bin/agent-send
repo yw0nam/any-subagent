@@ -619,30 +619,28 @@ run_turn() { # one turn with the current $model: launch, wait, record; leaves it
   set +m
   printf '%s\n' "$pid" >"$sdir/pid"
   # poll the job table, not wait: a turn whose backend never exits is stopped at the
-  # limit, with the same group TERM --stop sends
+  # limit, with the same group TERM --stop sends. a signal to agent-send ends the
+  # poll too, so a turn that ignores TERM still reaches the drain below.
   timed_out=0
-  while [[ -n $(jobs -pr) ]]; do
-    if ((SECONDS >= turn_timeout && timed_out == 0)); then
+  while [[ -n $(jobs -pr) && $signalled -eq 0 ]]; do
+    if ((SECONDS >= turn_timeout)); then
       timed_out=1
       kill -TERM -- "-$pid" 2>/dev/null
+      break
     fi
     sleep 0.2
   done
-  wait "$pid"
-  rc=$?
-  # drain the group before recording: anything the turn left in it — a descendant
-  # that ignored TERM, or an interrupted wait's still-live children — is waited
-  # for, and KILLed after 10 s. nothing keeps billing unseen.
+  # drain the group before recording: anything still in it — the turn itself after
+  # a stop, or a descendant it left behind — is waited for, and KILLed after 10 s.
+  # nothing keeps billing unseen.
   n=0
   while kill -0 -- "-$pid" 2>/dev/null; do
     sleep 0.2
     n=$((n + 1))
     [[ $n -eq 50 ]] && kill -KILL -- "-$pid" 2>/dev/null
   done
-  # 127 means "already reaped", not a status the turn ever returned
   wait "$pid" 2>/dev/null
-  rc2=$?
-  [[ $rc2 -ne 127 ]] && rc=$rc2
+  rc=$?
   # a turn that ended by itself in the same instant keeps its own status
   [[ $timed_out -eq 1 && $rc -ne 0 ]] && rc=124 || timed_out=0
   # ponytail: written after the turn — only a SIGKILLed run leaves no line and a stray $reply

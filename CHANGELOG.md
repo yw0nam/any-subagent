@@ -8,6 +8,8 @@
   records the turn with exit 124 and exits 124.
 - A timed-out turn is not retried on the role's fallback model.
 - A `turn_timeout_s` that is not a whole number above zero exits 2 before any turn.
+  Breaking: a turn ran without a limit before. To let one run longer, set
+  `turn_timeout_s` above its length.
 
 ## 2.6.1 — 2026-12-04
 
