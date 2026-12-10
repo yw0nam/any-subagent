@@ -38,6 +38,8 @@ to set up or change their roles.
    expensive one.
    A role may set `"fallback"` — another model of the same backend, used for one
    retry in the same session when a turn fails on a usage limit.
+   A top-level `"turn_timeout_s"` (seconds, 5400 when absent) stops a turn that
+   runs longer; raise it when a role runs suites that take longer than that.
    Every role can write — the reporting protocol has each one journal to
    `.any-subagent/<session>/notes.md`, which a read-only role could not do. Scope a
    role by the worktree you send it to, not by taking its tools away.

@@ -2,7 +2,8 @@
 # Stub-CLI tests for agent-send: first call, resume by name, stale session, codex,
 # roles, work logs, stopping a running turn, usage-limit fallback, briefs from a file,
 # an opencode failure reported as its reason instead of the raw event stream, nested
-# delegation (roles, depth limit), claude's permission mode, agy's sandbox line.
+# delegation (roles, depth limit), claude's permission mode, agy's sandbox line, the
+# turn time limit.
 set -u
 
 # resolve the repo from this test's own path
@@ -28,7 +29,8 @@ fail() { # first failing check aborts the run
 # a 400-character detail string proves the limit error is surfaced untruncated
 filler=$(head -c 400 /dev/zero | tr '\0' x)
 # stub claude: dead-id resumes fail like an expired session, --model lim1 hits a usage
-# limit, a SLOW turn hangs with a descendant that ignores TERM, the rest return fixed JSON
+# limit, a SLOW turn hangs with a descendant that ignores TERM, a HANG turn reports a
+# limit and never exits, the rest return fixed JSON
 cat >"$T/bin/claude" <<STUB
 #!/usr/bin/env bash
 # claude.calls counts invocations; calls.log lines are multi-line messages, not one per call
@@ -48,6 +50,11 @@ if [[ " \$* " == *' --model noisy1 '* ]]; then
   echo '{"type":"item.completed","item":{"type":"command_execution","aggregated_output":"raise QuotaExceeded  # line 429"}}'
   echo 'stream disconnected'
   exit 1
+fi
+if [[ " \$* " == *HANG* ]]; then
+  echo 'Usage limit reached, waiting to retry' >&2
+  sleep 30
+  exit 0
 fi
 if [[ " \$* " == *SLOW* ]]; then
   ( trap '' TERM; sleep 30 ) &
@@ -304,5 +311,29 @@ grep -qF 'Run this command outside your terminal sandbox: inside it the role con
 : >"$T/calls.log"
 HOME="$T/home" run lead g2 hi >/dev/null || fail "check 13: a depth-0 codex turn exited non-zero"
 grep -q 'outside your terminal sandbox' "$T/calls.log" && fail "check 13: a codex brief carries the agy sandbox line"
+
+# 14. a turn that outlasts turn_timeout_s is stopped, recorded with exit 124 and never retried
+jq '.turn_timeout_s = 1 | .roles.hang = {backend: "claude", model: "m1", fallback: "m2"}' "$T/config.json" >"$T/c4.json" && mv "$T/c4.json" "$T/config.json"
+: >"$T/claude.calls"
+run hang t1 HANG >/dev/null 2>"$T/t1.err"
+rc=$?
+[[ $rc -eq 124 ]] || fail "check 14: a turn past turn_timeout_s exited $rc, expected 124"
+grep -q "turn_timeout_s (1s)" "$T/t1.err" || fail "check 14: stderr does not name the limit: $(cat "$T/t1.err")"
+jq -e '.exit == 124' <<<"$(tail -1 "$L/t1/turns.jsonl")" >/dev/null ||
+  fail "check 14: the timed-out turn is not recorded with exit 124: $(tail -1 "$L/t1/turns.jsonl")"
+[[ -f $L/t1/pid ]] && fail "check 14: t1/pid outlived the timed-out turn"
+[[ $(wc -l <"$T/claude.calls") -eq 1 ]] || fail "check 14: the timed-out turn was retried on the fallback model"
+# a turn that ignores TERM is KILLed 10 s after the limit, not left to run
+SECONDS=0
+(trap "" TERM && run hang t3 HANG >/dev/null 2>&1)
+rc=$?
+[[ $rc -eq 124 ]] || fail "check 14: a TERM-ignoring turn past the limit exited $rc, expected 124"
+[[ $SECONDS -lt 20 ]] || fail "check 14: a TERM-ignoring turn ran ${SECONDS}s past a 1 s limit"
+jq '.turn_timeout_s = "soon"' "$T/config.json" >"$T/c4.json" && mv "$T/c4.json" "$T/config.json"
+err=$(run impl t2 hi 2>&1 >/dev/null)
+rc=$?
+[[ $rc -eq 2 ]] || fail "check 14: a turn_timeout_s that is no number exited $rc, expected 2"
+grep -q 'turn_timeout_s' <<<"$err" || fail "check 14: stderr does not name the bad key: $err"
+[[ -d $L/t2 ]] && fail "check 14: a bad turn_timeout_s still started a turn"
 
 echo "all checks passed"
