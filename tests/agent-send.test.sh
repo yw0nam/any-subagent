@@ -2,8 +2,8 @@
 # Stub-CLI tests for agent-send: first call, resume by name, stale session, codex,
 # roles, work logs, stopping a running turn, usage-limit fallback, briefs from a file,
 # an opencode failure reported as its reason instead of the raw event stream, nested
-# delegation (roles, depth limit), claude's permission mode, agy's sandbox line, the
-# turn time limit.
+# delegation (roles, depth limit), claude's permission mode and settings file, agy's
+# sandbox line, the turn time limit.
 set -u
 
 # resolve the repo from this test's own path
@@ -62,6 +62,8 @@ if [[ " \$* " == *SLOW* ]]; then
   wait
   exit 0
 fi
+# claude warns on stderr when a settings file brings its own endpoint and model
+[[ " \$* " == *' --settings '* ]] && echo '⚠ claude.ai connectors are disabled' >&2
 echo '{"session_id":"claude-sid-1","result":"stub reply"}'
 STUB
 
@@ -335,5 +337,13 @@ rc=$?
 [[ $rc -eq 2 ]] || fail "check 14: a turn_timeout_s that is no number exited $rc, expected 2"
 grep -q 'turn_timeout_s' <<<"$err" || fail "check 14: stderr does not name the bad key: $err"
 [[ -d $L/t2 ]] && fail "check 14: a bad turn_timeout_s still started a turn"
+
+# 15. a claude role's settings file reaches the CLI, and the CLI's warnings do not hide the reply
+jq 'del(.turn_timeout_s) | .roles.ds = {backend: "claude", model: "ds1", settings: "~/ds.json"}' "$T/config.json" >"$T/c5.json" && mv "$T/c5.json" "$T/config.json"
+: >"$T/calls.log"
+out=$(HOME="$T/home" run ds d1 hi) || fail "check 15: a role with a settings file exited non-zero"
+grep -qF -- "--settings $T/home/ds.json" "$T/calls.log" || fail "check 15: claude was not started with the role's settings file"
+[[ $out == 'stub reply' ]] || fail "check 15: the reply is '$out', not 'stub reply'"
+[[ $(cat "$STATE/claude-d1") == 'claude-sid-1' ]] || fail "check 15: state file claude-d1 does not hold claude-sid-1"
 
 echo "all checks passed"
