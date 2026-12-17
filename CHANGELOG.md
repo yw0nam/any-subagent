@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.8.0 — 2026-12-17
+
+- A claude role's `"settings"` names a Claude Code settings file, passed to
+  `claude --settings`. Its `env` can point the role at another vendor's
+  Anthropic-compatible endpoint. A leading `~/` is expanded.
+- A claude turn reads its session id and reply from the JSON line only. The
+  warnings Claude Code prints for such an endpoint made the first turn fail with
+  "could not extract claude session id".
+
 ## 2.7.0 — 2026-12-10
 
 - A turn has a time limit. The top-level config key `turn_timeout_s` holds it in

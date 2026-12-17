@@ -208,6 +208,33 @@ fields of JSON events — so a tool output that mentions a quota never triggers 
 "impl": { "backend": "pi", "model": "zai/glm-5.3-flash", "fallback": "qwen-token-plan-individual/qwen3.8-flash" }
 ```
 
+A claude role may set `"settings"`: a Claude Code settings file, passed to
+`claude --settings`. Its `env` block points the role at any endpoint that speaks
+the Anthropic Messages API, so another vendor's model runs inside Claude Code:
+
+```json
+"impl": { "backend": "claude", "model": "deepseek-v4.1-flash-1214", "settings": "~/.config/any-subagent/claude-alibaba.json" }
+```
+
+```json
+{
+  "env": {
+    "ANTHROPIC_BASE_URL": "https://token-plan.ap-southeast-1.maas.aliyuncs.com/apps/anthropic",
+    "ANTHROPIC_AUTH_TOKEN": "<key>",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "deepseek-v4.1-flash-1214",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": "deepseek-v4.1-flash-1214",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "deepseek-v4.1-flash-1214",
+    "CLAUDE_CODE_SUBAGENT_MODEL": "deepseek-v4.1-flash-1214",
+    "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "983616"
+  }
+}
+```
+
+The file holds a key: keep it outside the repository and `chmod 600` it. The
+agent's shell inherits that `env`, so a claude role without its own `settings`
+that this agent calls (see [Nested delegation](#nested-delegation)) reaches the
+same endpoint. Check that the provider's terms allow headless use of the key.
+
 A turn has a time limit: the top-level key `"turn_timeout_s"`, in seconds, 5400
 when absent. agent-send stops a turn that runs past it the way `--stop` does,
 records it with exit 124 and exits 124, so a backend that never exits still ends

@@ -40,6 +40,11 @@ to set up or change their roles.
    retry in the same session when a turn fails on a usage limit.
    A top-level `"turn_timeout_s"` (seconds, 5400 when absent) stops a turn that
    runs longer; raise it when a role runs suites that take longer than that.
+   A claude role may set `"settings"` — a Claude Code settings file whose `env`
+   (`ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, the `ANTHROPIC_DEFAULT_*_MODEL`
+   names) runs another vendor's model inside Claude Code. `agent-send --models`
+   does not list that vendor's models; take the id from the vendor. The user puts
+   the key in the file, outside the repository, with `chmod 600`.
    Every role can write — the reporting protocol has each one journal to
    `.any-subagent/<session>/notes.md`, which a read-only role could not do. Scope a
    role by the worktree you send it to, not by taking its tools away.
