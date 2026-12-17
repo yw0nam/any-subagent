@@ -77,7 +77,7 @@ are free-form names you define once, per user.
 | `<repo>/.any-subagent/<session>/` | Per-session work log: `turns.jsonl` (one line per message, written by agent-send: spec, report, role, backend, model, depth, parent, exit code, duration), `notes.md` (the agent's reasoning) and `inbox.md`; read it back with `agent-send --log <session>` |
 | `bin/agent-send` | ~600-line bash wrapper; Claude Code puts it on the Bash tool's PATH automatically, elsewhere `install.sh` links it |
 | `install.sh` | Links `agent-send` onto PATH (and the skill into `~/.codex/skills` for a plain git clone) — needed by every harness except Claude Code |
-| `tests/agent-send.test.sh` | Runs `agent-send` against stub `claude`, `codex` and `opencode` CLIs: session create, resume by name, loud failure on an expired session, roles, per-session work logs, `--stop`/`--status`, usage-limit fallback, briefs from a file, a failed opencode run reported as its error, nested delegation (roles, depth limit), the turn time limit. CI runs it with shellcheck on Linux, and on macOS `/bin/bash` 3.2 |
+| `tests/agent-send.test.sh` | Runs `agent-send` against stub `claude`, `codex` and `opencode` CLIs: session create, resume by name, loud failure on an expired session, roles, per-session work logs, `--stop`/`--status`, usage-limit fallback, briefs from a file, a failed opencode run reported as its error, nested delegation (roles, depth limit), a claude role's settings file, the turn time limit. CI runs it with shellcheck on Linux, and on macOS `/bin/bash` 3.2 |
 | `docs/demo.tape` | Renders `docs/demo.gif` with [VHS](https://github.com/charmbracelet/vhs) inside Claude Code, against your `impl` and `impl2` roles |
 | `.claude-plugin/marketplace.json` | This repo doubles as its own plugin marketplace; Codex reads the same manifest |
 
@@ -208,32 +208,19 @@ fields of JSON events — so a tool output that mentions a quota never triggers 
 "impl": { "backend": "pi", "model": "zai/glm-5.3-flash", "fallback": "qwen-token-plan-individual/qwen3.8-flash" }
 ```
 
-A claude role may set `"settings"`: a Claude Code settings file, passed to
-`claude --settings`. Its `env` block points the role at any endpoint that speaks
-the Anthropic Messages API, so another vendor's model runs inside Claude Code:
+A claude role may set `"settings"`: a [Claude Code settings file](https://code.claude.com/docs/en/settings),
+passed to `claude --settings`. Its `env` block can give the role its own endpoint
+and key (`ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`), so a model served over the
+Anthropic Messages API runs inside Claude Code:
 
 ```json
-"impl": { "backend": "claude", "model": "deepseek-v4.1-flash-1214", "settings": "~/.config/any-subagent/claude-alibaba.json" }
+"impl": { "backend": "claude", "model": "<model id>", "settings": "~/.config/any-subagent/claude-impl.json" }
 ```
 
-```json
-{
-  "env": {
-    "ANTHROPIC_BASE_URL": "https://token-plan.ap-southeast-1.maas.aliyuncs.com/apps/anthropic",
-    "ANTHROPIC_AUTH_TOKEN": "<key>",
-    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "deepseek-v4.1-flash-1214",
-    "ANTHROPIC_DEFAULT_SONNET_MODEL": "deepseek-v4.1-flash-1214",
-    "ANTHROPIC_DEFAULT_OPUS_MODEL": "deepseek-v4.1-flash-1214",
-    "CLAUDE_CODE_SUBAGENT_MODEL": "deepseek-v4.1-flash-1214",
-    "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "983616"
-  }
-}
-```
-
-The file holds a key: keep it outside the repository and `chmod 600` it. The
+Keep a file that holds a key outside the repository and `chmod 600` it. The
 agent's shell inherits that `env`, so a claude role without its own `settings`
 that this agent calls (see [Nested delegation](#nested-delegation)) reaches the
-same endpoint. Check that the provider's terms allow headless use of the key.
+same endpoint.
 
 A turn has a time limit: the top-level key `"turn_timeout_s"`, in seconds, 5400
 when absent. agent-send stops a turn that runs past it the way `--stop` does,

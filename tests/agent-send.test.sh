@@ -62,6 +62,10 @@ if [[ " \$* " == *SLOW* ]]; then
   wait
   exit 0
 fi
+if [[ " \$* " == *PLAIN* ]]; then
+  echo 'plain reply'
+  exit 0
+fi
 # claude warns on stderr when a settings file brings its own endpoint and model
 [[ " \$* " == *' --settings '* ]] && echo '⚠ claude.ai connectors are disabled' >&2
 echo '{"session_id":"claude-sid-1","result":"stub reply"}'
@@ -345,5 +349,7 @@ out=$(HOME="$T/home" run ds d1 hi) || fail "check 15: a role with a settings fil
 grep -qF -- "--settings $T/home/ds.json" "$T/calls.log" || fail "check 15: claude was not started with the role's settings file"
 [[ $out == 'stub reply' ]] || fail "check 15: the reply is '$out', not 'stub reply'"
 [[ $(cat "$STATE/claude-d1") == 'claude-sid-1' ]] || fail "check 15: state file claude-d1 does not hold claude-sid-1"
+out=$(HOME="$T/home" run ds d1 PLAIN) || fail "check 15: a follow-up without a JSON line exited non-zero"
+[[ $out == 'plain reply' ]] || fail "check 15: a follow-up without a JSON line replied '$out', not 'plain reply'"
 
 echo "all checks passed"

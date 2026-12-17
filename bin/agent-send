@@ -213,7 +213,7 @@ resolve_target() {
     [[ -n $model ]] || model=$(jq -r --arg r "$target" '.roles[$r].model // empty' "$CONFIG")
     fallback=$(jq -r --arg r "$target" '.roles[$r].fallback // empty' "$CONFIG")
     settings=$(jq -r --arg r "$target" '.roles[$r].settings // empty' "$CONFIG")
-    settings=${settings/#\~\//$HOME/}
+    settings=${settings/#\~\//"$HOME"/} # quoted: bash 5.2 expands a bare & in the replacement
     role=$target
   fi
 }

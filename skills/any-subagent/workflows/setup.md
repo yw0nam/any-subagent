@@ -44,7 +44,8 @@ to set up or change their roles.
    (`ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, the `ANTHROPIC_DEFAULT_*_MODEL`
    names) runs another vendor's model inside Claude Code. `agent-send --models`
    does not list that vendor's models; take the id from the vendor. The user puts
-   the key in the file, outside the repository, with `chmod 600`.
+   the key in the file, outside the repository, with `chmod 600`. A claude role
+   this agent delegates to inherits that endpoint unless it sets its own `settings`.
    Every role can write — the reporting protocol has each one journal to
    `.any-subagent/<session>/notes.md`, which a read-only role could not do. Scope a
    role by the worktree you send it to, not by taking its tools away.
