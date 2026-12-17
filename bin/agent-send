@@ -212,6 +212,8 @@ resolve_target() {
     }
     [[ -n $model ]] || model=$(jq -r --arg r "$target" '.roles[$r].model // empty' "$CONFIG")
     fallback=$(jq -r --arg r "$target" '.roles[$r].fallback // empty' "$CONFIG")
+    settings=$(jq -r --arg r "$target" '.roles[$r].settings // empty' "$CONFIG")
+    settings=${settings/#\~\//"$HOME"/} # quoted: bash 5.2 expands a bare & in the replacement
     role=$target
   fi
 }
@@ -475,6 +477,7 @@ turn_claude() {
   # command, web search and read outside the cwd, and auto mode's classifier can still deny
   flags+=(--dangerously-skip-permissions)
   [[ -n $model ]] && flags+=(--model "$model")
+  [[ -n $settings ]] && flags+=(--settings "$settings")
   if [[ -f $sf ]]; then
     out=$(claude "${flags[@]}" --resume "$(cat "$sf")" "$msg" 2>&1) || {
       printf '%s\n' "$out"
@@ -488,7 +491,9 @@ turn_claude() {
       exit "$rc"
     }
   fi
-  id=$(jq -r '.session_id // empty' <<<"$out" 2>/dev/null)
+  # claude prints plain-text warnings next to the JSON result
+  res=$(grep '^{' <<<"$out" | tail -1)
+  id=$(jq -r '.session_id // empty' <<<"$res" 2>/dev/null)
   if [[ -n $id ]]; then
     printf '%s\n' "$id" >"$sf" # claude may rotate ids on resume; always store the latest
   elif [[ ! -f $sf ]]; then
@@ -496,7 +501,7 @@ turn_claude() {
     echo "agent-send: could not extract claude session id" >&2
     exit 1
   fi
-  jq -r '.result' <<<"$out" 2>/dev/null || printf '%s\n' "$out"
+  jq -er '.result // empty' <<<"$res" 2>/dev/null || printf '%s\n' "$out"
 }
 
 turn_pi() {
@@ -676,7 +681,7 @@ case "${1:-}" in
 --models) shift; cmd_models "$@"; exit ;;
 esac
 
-model="" role="" fallback="" delegate_flag=""
+model="" role="" fallback="" settings="" delegate_flag=""
 while [[ "${1:-}" == -* ]]; do
   case "$1" in
   -m) model="${2:?-m needs a value}"; shift 2 ;;
