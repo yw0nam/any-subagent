@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.9.0 — 2026-12-21
+
+- `claude` and `agy` turns write their event stream to
+  `.any-subagent/<session>/stream.jsonl` while they run. `--status` reports its
+  mtime as `last activity`. The file is overwritten on the next turn.
+- A `claude` or `agy` session id is saved when the CLI emits its `init` event. A
+  first turn that is stopped, times out, or loses its caller stays resumable once
+  initialized.
+- A first turn that fails on its own still leaves no session file, so a
+  usage-limit fallback retry starts a fresh session.
+- A failed `claude` or `agy` turn replies with the CLI's error summary instead of
+  raw output. CLI warnings go to stderr.
+- An `agy` follow-up whose conversation is gone fails with `resume failed` and
+  names the session file. Quota and network failures keep the file.
+
 ## 2.8.0 — 2026-12-17
 
 - A claude role's `"settings"` names a Claude Code settings file, passed to

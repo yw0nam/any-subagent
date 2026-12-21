@@ -40,6 +40,7 @@ Each session gets a directory, `<repo-root>/.any-subagent/<session-name>/`:
 | `turns.jsonl` | agent-send, once per message | `ts`, `turn`, `role`, `backend`, `model`, `session_id`, `depth` (0 for your own turns), `parent` (the calling session, for a nested turn), `spec` (the message you sent, verbatim), `report` (the reply), `exit`, `duration_s` |
 | `notes.md` | the role | its reasoning: what it did, decisions, rejected alternatives, commands, anything unfinished |
 | `inbox.md` | `agent-send --note` | amendments not yet applied |
+| `stream.jsonl` | agent-send, for `claude` and `agy` turns | the backend CLI's raw event output for the running or last turn, which `--status` reads for `last activity`; overwritten per turn |
 
 Every role is told to append its notes and to reply with a structured report —
 `## Summary` / `## Changes` / `## Verification` / `## Notes` / `## Log`, the
