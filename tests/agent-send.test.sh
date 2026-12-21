@@ -70,10 +70,16 @@ fi
 # claude warns on stderr when a settings file brings its own endpoint and model
 [[ " \$* " == *' --settings '* ]] && echo '⚠ claude.ai connectors are disabled' >&2
 if [[ " \$* " == *TICK* ]]; then
+  echo '{"type":"system","subtype":"hook_started","session_id":"claude-sid-hook"}'
   echo '{"type":"system","subtype":"init","session_id":"claude-sid-tick"}'
   sleep 1.2
   echo '{"type":"assistant"}'
   sleep 30
+  exit 0
+fi
+if [[ " \$* " == *NORES* ]]; then
+  echo '{"type":"system","subtype":"init","session_id":"claude-sid-1"}'
+  echo '{"type":"result","subtype":"success","is_error":false,"session_id":"claude-sid-1"}'
   exit 0
 fi
 if [[ " \$* " == *' --model bad1 '* ]]; then
@@ -116,8 +122,17 @@ if [[ " \$* " == *' --conversation dead-cid '* ]]; then
   exit 1
 fi
 if [[ " \$* " == *' --model quota1 '* ]]; then
+  echo '{"event":"init","conversation_id":"agy-cid-quota"}'
   echo '{"event":"result","result":{"conversation_id":"agy-cid-1","status":"ERROR","response":"","error":"quota exhausted"}}'
   exit 1
+fi
+if [[ " \$* " == *TICK* ]]; then
+  echo '{"event":"init","conversation_id":""}'
+  echo '{"event":"init","conversation_id":"agy-cid-tick"}'
+  sleep 1.2
+  echo '{"event":"step_update"}'
+  sleep 30
+  exit 0
 fi
 echo '{"event":"init","conversation_id":"agy-cid-1"}'
 echo '{"event":"result","result":{"conversation_id":"agy-cid-1","status":"SUCCESS","response":"stub reply"}}'
@@ -407,6 +422,8 @@ out=$(run -m bad1 claude x1 hi 2>"$T/x1.err") && fail "check 17: a failed first 
   fail "check 17: expected the failure reason, got: $out"
 ! grep -q '^{' <<<"$out" || fail "check 17: the failure reply holds raw event JSON: $out"
 [[ ! -e $STATE/claude-x1 ]] || fail "check 17: a failed first claude turn left a session file"
+err=$(run claude x2 NORES 2>&1 >/dev/null) && fail "check 17: a JSON-only claude turn with no result exited zero"
+grep -q 'claude returned no result' <<<"$err" || fail "check 17: no-result claude turn lacks stderr message: $err"
 
 # 18. agy streams session ids, flags a dead conversation, and keeps its id on a quota error
 out=$(run agy g3 hi) || fail "check 18: a new agy session exited non-zero"
@@ -421,5 +438,19 @@ printf 'agy-cid-1\n' >"$STATE/agy-g5"
 err=$(run -m quota1 agy g5 x 2>&1 >/dev/null) && fail "check 18: an agy quota error exited zero"
 grep -q 'resume failed' <<<"$err" && fail "check 18: an agy quota error reported 'resume failed': $err"
 [[ $(cat "$STATE/agy-g5") == 'agy-cid-1' ]] || fail "check 18: an agy quota error changed the session file"
+bg_run agy g6 TICK
+g6=$!
+wait_for "$L/g6/pid" 50 || fail "check 18: g6/pid never appeared"
+wait_for "$STATE/agy-g6" 50 || fail "check 18: agy-g6 state file never appeared before stop"
+run --stop g6 2>/dev/null || fail "check 18: --stop of a streaming agy turn exited non-zero"
+wait "$g6"
+rc=$?
+[[ $rc -eq 143 ]] || fail "check 18: the stopped agy turn exited $rc, expected 143"
+[[ $(cat "$STATE/agy-g6") == 'agy-cid-tick' ]] ||
+  fail "check 18: a stopped first agy turn did not keep agy-cid-tick: $(cat "$STATE/agy-g6")"
+jq -e '.session_id == "agy-cid-tick" and .exit == 143' <<<"$(tail -1 "$L/g6/turns.jsonl")" >/dev/null ||
+  fail "check 18: the stopped agy turn record lacks the session id or exit 143: $(tail -1 "$L/g6/turns.jsonl")"
+run -m quota1 agy g7 hi >/dev/null 2>&1 && fail "check 18: a failed first agy turn exited zero"
+[[ ! -e $STATE/agy-g7 ]] || fail "check 18: a failed first agy turn left a session file"
 
 echo "all checks passed"

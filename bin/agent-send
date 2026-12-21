@@ -471,8 +471,7 @@ turn_opencode() {
     printf '%s\n' "$out"
 }
 
-# Runs a backend CLI with stdout in $stream for --status activity and saves the
-# session id to $sf when the start event names it; leaves the CLI exit in rc.
+# Streams a CLI to $stream for --status activity and saves its start-event id to $sf; sets rc.
 stream_turn() { # $1: jq filter picking the id from the start event; rest: the CLI command
   local p alive id
   "${@:2}" >"$stream" &
@@ -510,7 +509,7 @@ turn_claude() {
     grep -v '^{' "$stream"
     jq -r 'select(.result // .subtype) | "\(.result // .subtype)\(if .api_error_status then " (API error \(.api_error_status))" else "" end)"' <<<"$res" 2>/dev/null
     [[ -n $resume ]] && die_stale
-    rm -f "$sf" # a stop or timeout kills this subshell first, so only a failed first turn gets here
+    ((rc > 128)) || rm -f "$sf" # keep the saved id on a signal kill; only a clean failure drops it
     exit "$rc"
   fi
   id=$(jq -r '.session_id // empty' <<<"$res" 2>/dev/null)
@@ -521,7 +520,11 @@ turn_claude() {
     echo "agent-send: could not extract claude session id" >&2
     exit 1
   fi
-  jq -er '.result // empty' <<<"$res" 2>/dev/null || grep -v '^{' "$stream"
+  jq -er '.result // empty' <<<"$res" 2>/dev/null || {
+    grep -v '^{' "$stream" && exit 0
+    echo "agent-send: claude returned no result" >&2
+    exit 1
+  }
 }
 
 turn_pi() {
@@ -584,13 +587,11 @@ turn_agy() {
     jq -r '.error // empty | if type == "string" then . else tojson end' <<<"$res" 2>/dev/null
     # a dead --conversation exits 1 with 'conversation "<id>" not found'; quota or network keeps the file
     [[ -n $resume ]] && jq -e '.error // "" | tostring | test("conversation .* not found")' <<<"$res" >/dev/null 2>&1 && die_stale
-    [[ -n $resume ]] || rm -f "$sf"
+    [[ -n $resume ]] || ((rc > 128)) || rm -f "$sf" # keep the saved id on a signal kill; only a clean failure drops it
     exit "$rc"
   fi
   if [[ -n $resume ]]; then
-    # an unknown --conversation only warns and starts a fresh one, exit 0 —
-    # the silent context loss agent-send exists to prevent
-    # ponytail: post-hoc guard against CLI regression; a dead id would cost one turn before this fires.
+    # ponytail: guard against a CLI regression that ignores a dead --conversation and exits 0.
     [[ $id == "$resume" ]] || {
       grep -v '^{' "$stream"
       echo "agent-send: agy started a new conversation ${id:-?} instead — to keep its turn, write that id into $sf" >&2
