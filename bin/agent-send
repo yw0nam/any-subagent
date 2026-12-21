@@ -115,8 +115,8 @@ cmd_status() {
   if pid=$(turn_pid "$sdir"); then
     # last activity: whichever log file moved most recently
     newest=$sdir/pid
-    for f in "$sdir/notes.md" "$sdir/turns.jsonl"; do
-      [[ -f $f && $(date -r "$f" +%s) -gt $(date -r "$newest" +%s) ]] && newest=$f
+    for f in "$sdir/notes.md" "$sdir/turns.jsonl" "$sdir/stream.jsonl"; do
+      [[ -f $f && $(date -r "$f" +%s 2>/dev/null || echo 0) -gt $(date -r "$newest" +%s 2>/dev/null || echo 0) ]] && newest=$f
     done
     echo "running — pid $pid, started $(date -r "$sdir/pid" -Iseconds), last activity $(date -r "$newest" -Iseconds)"
     exit 0
@@ -471,37 +471,60 @@ turn_opencode() {
     printf '%s\n' "$out"
 }
 
+# Streams a CLI to $stream for --status activity and saves its start-event id to $sf; sets rc.
+stream_turn() { # $1: jq filter picking the id from the start event; rest: the CLI command
+  local p alive id
+  "${@:2}" >"$stream" &
+  p=$!
+  while :; do
+    kill -0 "$p" 2>/dev/null; alive=$? # checked before scanning so an id emitted just before exit is still read
+    id=$(jq -rR "fromjson? | $1 | strings | select(length > 0)" "$stream" 2>/dev/null | head -1)
+    [[ -n $id ]] && { printf '%s\n' "$id" >"$sf"; break; }
+    ((alive == 0)) || break
+    sleep 0.3
+  done
+  wait "$p"
+  rc=$?
+}
+
 turn_claude() {
-  flags=(-p --output-format json)
+  flags=(-p --output-format stream-json --verbose)
   # a headless turn cannot answer a permission prompt: acceptEdits denied every shell
   # command, web search and read outside the cwd, and auto mode's classifier can still deny
   flags+=(--dangerously-skip-permissions)
   [[ -n $model ]] && flags+=(--model "$model")
   [[ -n $settings ]] && flags+=(--settings "$settings")
+  resume=""
   if [[ -f $sf ]]; then
-    out=$(claude "${flags[@]}" --resume "$(cat "$sf")" "$msg" 2>&1) || {
-      printf '%s\n' "$out"
-      die_stale
-    }
-  else
-    out=$(claude "${flags[@]}" "$msg" 2>&1)
+    resume=$(cat "$sf")
+    claude "${flags[@]}" --resume "$resume" "$msg" >"$stream"
     rc=$?
-    [[ $rc -eq 0 ]] || {
-      printf '%s\n' "$out"
-      exit "$rc"
-    }
+  else
+    # init, not the first session_id: hook events name the id before the session exists
+    stream_turn 'select(.type == "system" and .subtype == "init") | .session_id' claude "${flags[@]}" "$msg"
   fi
-  # claude prints plain-text warnings next to the JSON result
-  res=$(grep '^{' <<<"$out" | tail -1)
+  res=$(jq -cR 'fromjson? | select(.type == "result")' "$stream" | tail -1)
+  if [[ $rc -ne 0 ]]; then
+    # the reason, not the event stream: plain lines and the result's message
+    grep -v '^{' "$stream"
+    jq -r 'select(.result // .subtype) | "\(.result // .subtype)\(if .api_error_status then " (API error \(.api_error_status))" else "" end)"' <<<"$res" 2>/dev/null
+    [[ -n $resume ]] && die_stale
+    ((rc > 128)) || rm -f "$sf" # keep the saved id on a signal kill; only a clean failure drops it
+    exit "$rc"
+  fi
   id=$(jq -r '.session_id // empty' <<<"$res" 2>/dev/null)
   if [[ -n $id ]]; then
     printf '%s\n' "$id" >"$sf" # claude may rotate ids on resume; always store the latest
   elif [[ ! -f $sf ]]; then
-    printf '%s\n' "$out"
+    grep -v '^{' "$stream"
     echo "agent-send: could not extract claude session id" >&2
     exit 1
   fi
-  jq -er '.result // empty' <<<"$res" 2>/dev/null || printf '%s\n' "$out"
+  jq -er '.result // empty' <<<"$res" 2>/dev/null || {
+    grep -v '^{' "$stream" && exit 0
+    echo "agent-send: claude returned no result" >&2
+    exit 1
+  }
 }
 
 turn_pi() {
@@ -547,37 +570,39 @@ turn_agy() {
   # sandbox — the same posture as codex's workspace-write. No --add-dir for
   # the log dir: agy then treats it as "the current directory" and writes the
   # task's files there; the log at the repo root is reachable without it.
-  flags=(--output-format json --sandbox --dangerously-skip-permissions)
+  flags=(--output-format stream-json --sandbox --dangerously-skip-permissions)
   [[ -n $model ]] && flags+=(--model "$model")
-  [[ -f $sf ]] && flags+=(--conversation "$(cat "$sf")")
-  # ponytail: synchronous like claude — a run killed by an external timeout
-  # before the reply is orphaned; stream-json emits conversation_id early if
-  # that ever bites.
-  out=$(agy "${flags[@]}" -p="$msg" </dev/null 2>&1)
-  rc=$?
-  # agy prints plain-text warnings next to the JSON envelope
-  res=$(grep '^{' <<<"$out" | tail -1)
-  id=$(jq -r '.conversation_id // empty' <<<"$res" 2>/dev/null)
+  resume=""
   if [[ -f $sf ]]; then
-    # an unknown --conversation only warns and starts a fresh one, exit 0 —
-    # the silent context loss agent-send exists to prevent
-    # ponytail: post-hoc — agy has no dry-run resume, so a dead id still costs
-    # one orphaned turn (and a stray log entry) before this fires.
-    # a failed run (quota, network) is not a dead id: keep the session file
-    [[ $rc -eq 0 ]] || {
-      printf '%s\n' "$out"
-      exit "$rc"
-    }
-    [[ $id == "$(cat "$sf")" ]] || {
-      printf '%s\n' "$out"
+    resume=$(cat "$sf")
+    agy "${flags[@]}" --conversation "$resume" -p="$msg" >"$stream"
+    rc=$?
+  else
+    stream_turn 'select(.event == "init") | .conversation_id' agy "${flags[@]}" -p="$msg"
+  fi
+  res=$(jq -cR 'fromjson? | select(.event == "result") | .result' "$stream" | tail -1)
+  id=$(jq -r '.conversation_id // empty' <<<"$res" 2>/dev/null)
+  if [[ $rc -ne 0 ]]; then
+    grep -v '^{' "$stream"
+    jq -r '.error // empty | if type == "string" then . else tojson end' <<<"$res" 2>/dev/null
+    # a dead --conversation exits 1 with 'conversation "<id>" not found'; quota or network keeps the file
+    [[ -n $resume ]] && jq -e '.error // "" | tostring | test("conversation .* not found")' <<<"$res" >/dev/null 2>&1 && die_stale
+    [[ -n $resume ]] || ((rc > 128)) || rm -f "$sf" # keep the saved id on a signal kill; only a clean failure drops it
+    exit "$rc"
+  fi
+  if [[ -n $resume ]]; then
+    # ponytail: guard against a CLI regression that ignores a dead --conversation and exits 0.
+    [[ $id == "$resume" ]] || {
+      grep -v '^{' "$stream"
       echo "agent-send: agy started a new conversation ${id:-?} instead — to keep its turn, write that id into $sf" >&2
       die_stale
     }
   else
-    [[ $rc -eq 0 && -n $id ]] || {
-      printf '%s\n' "$out"
+    [[ -n $id ]] || {
+      grep -v '^{' "$stream"
       echo "agent-send: agy run failed or returned no conversation id" >&2
-      exit $((rc ? rc : 1))
+      rm -f "$sf"
+      exit 1
     }
     printf '%s\n' "$id" >"$sf"
   fi
@@ -585,7 +610,6 @@ turn_agy() {
   # with SUCCESS, an empty response and the reason in denied_actions/stderr
   text=$(jq -r 'select(.status == "SUCCESS") | .response // empty' <<<"$res")
   [[ -n $text ]] || {
-    printf '%s\n' "$out" >&2
     echo "agent-send: agy returned no report — $(jq -r '[.status, (.error // empty | if type == "string" then . else tojson end), (.denied_actions // [] | map("denied " + .display_name) | .[])] | join(", ")' <<<"$res")" >&2
     exit 1
   }
@@ -713,6 +737,7 @@ sf="$state_dir/$backend-$name"
 # notes.md, so the record never depends on the agent following a format.
 sdir="$log_dir/$name"
 notes="$sdir/notes.md"
+stream="$sdir/stream.jsonl"
 spec=$msg
 
 mkdir -p "$sdir"

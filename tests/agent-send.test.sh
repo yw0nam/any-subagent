@@ -3,7 +3,7 @@
 # roles, work logs, stopping a running turn, usage-limit fallback, briefs from a file,
 # an opencode failure reported as its reason instead of the raw event stream, nested
 # delegation (roles, depth limit), claude's permission mode and settings file, agy's
-# sandbox line, the turn time limit.
+# sandbox line, the turn time limit, claude/agy streaming status and early session ids.
 set -u
 
 # resolve the repo from this test's own path
@@ -42,6 +42,7 @@ if [[ " \$* " == *' --resume dead-id '* ]]; then
   exit 1
 fi
 if [[ " \$* " == *' --model lim1 '* ]]; then
+  echo '{"type":"system","subtype":"init","session_id":"claude-sid-1"}'
   echo '429: {"message":"Usage limit reached for 5 hour", "detail":"$filler"}' >&2
   exit 1
 fi
@@ -68,7 +69,26 @@ if [[ " \$* " == *PLAIN* ]]; then
 fi
 # claude warns on stderr when a settings file brings its own endpoint and model
 [[ " \$* " == *' --settings '* ]] && echo '⚠ claude.ai connectors are disabled' >&2
-echo '{"session_id":"claude-sid-1","result":"stub reply"}'
+if [[ " \$* " == *TICK* ]]; then
+  echo '{"type":"system","subtype":"hook_started","session_id":"claude-sid-hook"}'
+  echo '{"type":"system","subtype":"init","session_id":"claude-sid-tick"}'
+  sleep 1.2
+  echo '{"type":"assistant"}'
+  sleep 30
+  exit 0
+fi
+if [[ " \$* " == *NORES* ]]; then
+  echo '{"type":"system","subtype":"init","session_id":"claude-sid-1"}'
+  echo '{"type":"result","subtype":"success","is_error":false,"session_id":"claude-sid-1"}'
+  exit 0
+fi
+if [[ " \$* " == *' --model bad1 '* ]]; then
+  echo '{"type":"system","subtype":"init","session_id":"claude-sid-bad"}'
+  echo '{"type":"result","subtype":"success","is_error":true,"api_error_status":404,"result":"There'\''s an issue with the selected model (bad1)."}'
+  exit 1
+fi
+echo '{"type":"system","subtype":"init","session_id":"claude-sid-1"}'
+echo '{"type":"result","subtype":"success","is_error":false,"session_id":"claude-sid-1","result":"stub reply"}'
 STUB
 
 # stub codex: dead-id resumes fail like an expired thread, the rest emit the JSONL event stream
@@ -93,11 +113,29 @@ echo '{"type":"text","sessionID":"oc-sid-1","part":{"type":"text","text":"Search
 echo '{"type":"error","sessionID":"oc-sid-1","error":{"type":"unknown","message":"Cancelled a request for input this run cannot answer: Web Search"}}'
 exit 1
 STUB
-# stub agy: every run records its arguments and returns the JSON envelope with a conversation id
+# stub agy: every run records its arguments and streams the init and result events
 cat >"$T/bin/agy" <<STUB
 #!/usr/bin/env bash
 printf '%s\\n' "\$*" >>'$T/calls.log'
-echo '{"status":"SUCCESS","conversation_id":"agy-cid-1","response":"stub reply"}'
+if [[ " \$* " == *' --conversation dead-cid '* ]]; then
+  echo '{"event":"result","result":{"conversation_id":"dead-cid","status":"ERROR","response":"","error":"conversation \"dead-cid\" not found"}}'
+  exit 1
+fi
+if [[ " \$* " == *' --model quota1 '* ]]; then
+  echo '{"event":"init","conversation_id":"agy-cid-quota"}'
+  echo '{"event":"result","result":{"conversation_id":"agy-cid-1","status":"ERROR","response":"","error":"quota exhausted"}}'
+  exit 1
+fi
+if [[ " \$* " == *TICK* ]]; then
+  echo '{"event":"init","conversation_id":""}'
+  echo '{"event":"init","conversation_id":"agy-cid-tick"}'
+  sleep 1.2
+  echo '{"event":"step_update"}'
+  sleep 30
+  exit 0
+fi
+echo '{"event":"init","conversation_id":"agy-cid-1"}'
+echo '{"event":"result","result":{"conversation_id":"agy-cid-1","status":"SUCCESS","response":"stub reply"}}'
 STUB
 chmod +x "$T/bin/claude" "$T/bin/codex" "$T/bin/opencode" "$T/bin/agy"
 
@@ -209,9 +247,12 @@ run --status nosuch 2>/dev/null && fail "check 7: --status of an unknown session
 run --stop nosuch 2>/dev/null && fail "check 7: --stop of an unknown session exited zero"
 
 # 8. a usage-limited turn retries once on the role's fallback model; other failures never retry
+: >"$T/calls.log"
 run lim f1 hi >"$T/f1.out" 2>"$T/f1.err" || fail "check 8: the fallback retry exited non-zero"
 [[ $(cat "$T/f1.out") == 'stub reply' ]] || fail "check 8: expected 'stub reply', got: $(cat "$T/f1.out")"
 grep -q -- '--model lim2' "$T/calls.log" || fail "check 8: calls.log has no '--model lim2'"
+grep -- '--model lim2' "$T/calls.log" | grep -q -- '--resume' &&
+  fail "check 8: the fallback retry resumed lim1's session instead of starting fresh"
 grep -q 'usage limit' "$T/f1.err" || fail "check 8: stderr lacks 'usage limit'"
 grep -qF "$filler" "$T/f1.err" || fail "check 8: stderr lacks the full 400-character limit detail"
 [[ $(wc -l <"$L/f1/turns.jsonl") -eq 2 ]] || fail "check 8: f1/turns.jsonl does not hold exactly two turns"
@@ -351,5 +392,65 @@ grep -qF -- "--settings $T/home/ds.json" "$T/calls.log" || fail "check 15: claud
 [[ $(cat "$STATE/claude-d1") == 'claude-sid-1' ]] || fail "check 15: state file claude-d1 does not hold claude-sid-1"
 out=$(HOME="$T/home" run ds d1 PLAIN) || fail "check 15: a follow-up without a JSON line exited non-zero"
 [[ $out == 'plain reply' ]] || fail "check 15: a follow-up without a JSON line replied '$out', not 'plain reply'"
+
+# 16. claude streams to a live file: --status advances and a stopped first turn keeps its id
+bg_run claude k1 TICK
+k1=$!
+wait_for "$L/k1/pid" 50 || fail "check 16: k1/pid never appeared"
+moved=0
+for _ in $(seq 1 50); do
+  out=$(run --status k1) || fail "check 16: --status of a running claude turn exited non-zero"
+  started_ts=${out#*started }
+  started_ts=${started_ts%%,*}
+  last_ts=${out##*last activity }
+  [[ $started_ts != "$last_ts" ]] && { moved=1; break; }
+  sleep 0.1
+done
+[[ $moved -eq 1 ]] || fail "check 16: --status last activity never moved during a streaming turn: $out"
+run --stop k1 2>/dev/null || fail "check 16: --stop of a streaming claude turn exited non-zero"
+wait "$k1"
+rc=$?
+[[ $rc -eq 143 ]] || fail "check 16: the stopped claude turn exited $rc, expected 143"
+[[ -f $STATE/claude-k1 && $(cat "$STATE/claude-k1") == 'claude-sid-tick' ]] ||
+  fail "check 16: a stopped first claude turn did not keep claude-sid-tick"
+jq -e '.session_id == "claude-sid-tick" and .exit == 143' <<<"$(tail -1 "$L/k1/turns.jsonl")" >/dev/null ||
+  fail "check 16: the stopped claude turn record lacks the session id or exit 143: $(tail -1 "$L/k1/turns.jsonl")"
+
+# 17. a failed first claude turn returns the reason and leaves no session file
+out=$(run -m bad1 claude x1 hi 2>"$T/x1.err") && fail "check 17: a failed first claude turn exited zero"
+[[ $out == "There's an issue with the selected model (bad1). (API error 404)" ]] ||
+  fail "check 17: expected the failure reason, got: $out"
+! grep -q '^{' <<<"$out" || fail "check 17: the failure reply holds raw event JSON: $out"
+[[ ! -e $STATE/claude-x1 ]] || fail "check 17: a failed first claude turn left a session file"
+err=$(run claude x2 NORES 2>&1 >/dev/null) && fail "check 17: a JSON-only claude turn with no result exited zero"
+grep -q 'claude returned no result' <<<"$err" || fail "check 17: no-result claude turn lacks stderr message: $err"
+
+# 18. agy streams session ids, flags a dead conversation, and keeps its id on a quota error
+out=$(run agy g3 hi) || fail "check 18: a new agy session exited non-zero"
+[[ $out == 'stub reply' ]] || fail "check 18: expected 'stub reply', got: $out"
+[[ -f $STATE/agy-g3 && $(cat "$STATE/agy-g3") == 'agy-cid-1' ]] ||
+  fail "check 18: state file agy-g3 does not hold agy-cid-1"
+printf 'dead-cid\n' >"$STATE/agy-g4"
+err=$(run agy g4 x 2>&1 >/dev/null) && fail "check 18: a dead agy conversation exited zero"
+grep -q 'resume failed' <<<"$err" || fail "check 18: a dead agy conversation lacks 'resume failed': $err"
+[[ $(cat "$STATE/agy-g4") == 'dead-cid' ]] || fail "check 18: a dead agy conversation changed the session file"
+printf 'agy-cid-1\n' >"$STATE/agy-g5"
+err=$(run -m quota1 agy g5 x 2>&1 >/dev/null) && fail "check 18: an agy quota error exited zero"
+grep -q 'resume failed' <<<"$err" && fail "check 18: an agy quota error reported 'resume failed': $err"
+[[ $(cat "$STATE/agy-g5") == 'agy-cid-1' ]] || fail "check 18: an agy quota error changed the session file"
+bg_run agy g6 TICK
+g6=$!
+wait_for "$L/g6/pid" 50 || fail "check 18: g6/pid never appeared"
+wait_for "$STATE/agy-g6" 50 || fail "check 18: agy-g6 state file never appeared before stop"
+run --stop g6 2>/dev/null || fail "check 18: --stop of a streaming agy turn exited non-zero"
+wait "$g6"
+rc=$?
+[[ $rc -eq 143 ]] || fail "check 18: the stopped agy turn exited $rc, expected 143"
+[[ $(cat "$STATE/agy-g6") == 'agy-cid-tick' ]] ||
+  fail "check 18: a stopped first agy turn did not keep agy-cid-tick: $(cat "$STATE/agy-g6")"
+jq -e '.session_id == "agy-cid-tick" and .exit == 143' <<<"$(tail -1 "$L/g6/turns.jsonl")" >/dev/null ||
+  fail "check 18: the stopped agy turn record lacks the session id or exit 143: $(tail -1 "$L/g6/turns.jsonl")"
+run -m quota1 agy g7 hi >/dev/null 2>&1 && fail "check 18: a failed first agy turn exited zero"
+[[ ! -e $STATE/agy-g7 ]] || fail "check 18: a failed first agy turn left a session file"
 
 echo "all checks passed"

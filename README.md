@@ -74,10 +74,10 @@ are free-form names you define once, per user.
 | Component | What it does |
 |---|---|
 | `skills/any-subagent/` | The skill: `SKILL.md` routes to `workflows/setup.md` (config interview) or `workflows/delegate.md` (cycle, quick reference, common mistakes) |
-| `<repo>/.any-subagent/<session>/` | Per-session work log: `turns.jsonl` (one line per message, written by agent-send: spec, report, role, backend, model, depth, parent, exit code, duration), `notes.md` (the agent's reasoning) and `inbox.md`; read it back with `agent-send --log <session>` |
+| `<repo>/.any-subagent/<session>/` | Per-session work log: `turns.jsonl` (one line per message, written by agent-send: spec, report, role, backend, model, depth, parent, exit code, duration), `notes.md` (the agent's reasoning), `inbox.md` and `stream.jsonl` (the running or last `claude`/`agy` turn's raw backend output, overwritten per turn, ignored by the directory's `.gitignore`); read it back with `agent-send --log <session>` |
 | `bin/agent-send` | ~600-line bash wrapper; Claude Code puts it on the Bash tool's PATH automatically, elsewhere `install.sh` links it |
 | `install.sh` | Links `agent-send` onto PATH (and the skill into `~/.codex/skills` for a plain git clone) — needed by every harness except Claude Code |
-| `tests/agent-send.test.sh` | Runs `agent-send` against stub `claude`, `codex` and `opencode` CLIs: session create, resume by name, loud failure on an expired session, roles, per-session work logs, `--stop`/`--status`, usage-limit fallback, briefs from a file, a failed opencode run reported as its error, nested delegation (roles, depth limit), a claude role's settings file, the turn time limit. CI runs it with shellcheck on Linux, and on macOS `/bin/bash` 3.2 |
+| `tests/agent-send.test.sh` | Runs `agent-send` against stub `claude`, `codex`, `opencode` and `agy` CLIs: session create, resume by name, loud failure on an expired session, roles, per-session work logs, `--stop`/`--status`, usage-limit fallback, briefs from a file, a failed opencode run reported as its error, nested delegation (roles, depth limit), a claude role's settings file, the turn time limit, streaming and early session ids for `claude` and `agy`. CI runs it with shellcheck on Linux, and on macOS `/bin/bash` 3.2 |
 | `docs/demo.tape` | Renders `docs/demo.gif` with [VHS](https://github.com/charmbracelet/vhs) inside Claude Code, against your `impl` and `impl2` roles |
 | `.claude-plugin/marketplace.json` | This repo doubles as its own plugin marketplace; Codex reads the same manifest |
 
@@ -99,9 +99,11 @@ is cooperative — it lands at the agent's next step boundary.
 Need it to stop now? `agent-send --stop <session>` kills the running turn's
 process group — the backend CLI and everything it spawned — and the stopped
 turn is recorded with exit 143. `agent-send --status <session>` prints
-`running` (with the pid and the last time the session's log was written) or
-`idle` (with the last turn's exit), without reading the backend's transcript. One turn runs per
-session: a second message to a running session is refused.
+`running` (with the pid and `last activity`, the newest of the session's log
+files; for `claude` and `agy` turns that includes `stream.jsonl`, which the CLI
+writes while it runs) or `idle` (with the last turn's exit), without reading
+the backend's transcript. One turn runs per session: a second message to a
+running session is refused.
 
 No MCP server, no daemon, no polling. `agent-send` maps each
 `(cwd, backend, session-name)` to the backend's native session id and resumes
